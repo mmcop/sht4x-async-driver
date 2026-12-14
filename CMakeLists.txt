@@ -6,8 +6,6 @@ project(sht4x_async_driver
         LANGUAGES CXX
 )
 
-# Library target. No toolchain, CPU flags or HAL here:
-# the project that includes this file decides how it is compiled.
 add_library(sht4x STATIC
             src/sht4x.cpp
 )

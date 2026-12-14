@@ -24,7 +24,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "app.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -91,7 +91,10 @@ int main(void)
   MX_USART2_UART_Init();
   MX_I2C1_Init();
   /* USER CODE BEGIN 2 */
-
+  AppPeripheral_TypeDef peripherals = {
+    .shtI2cHandle = &hi2c1
+  };
+  app_main(peripherals);
   /* USER CODE END 2 */
 
   /* Infinite loop */
