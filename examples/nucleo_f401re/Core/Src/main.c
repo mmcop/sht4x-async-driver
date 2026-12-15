@@ -19,6 +19,7 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "i2c.h"
+#include "tim.h"
 #include "usart.h"
 #include "gpio.h"
 
@@ -90,9 +91,12 @@ int main(void)
   MX_GPIO_Init();
   MX_USART2_UART_Init();
   MX_I2C1_Init();
+  MX_TIM10_Init();
   /* USER CODE BEGIN 2 */
   AppPeripheral_TypeDef peripherals = {
-    .shtI2cHandle = &hi2c1
+    .shtI2cHandle = &hi2c1,
+    .oneShotTimerHandle = &htim10,
+    .periodicTimerHandle = NULL
   };
   app_main(peripherals);
   /* USER CODE END 2 */

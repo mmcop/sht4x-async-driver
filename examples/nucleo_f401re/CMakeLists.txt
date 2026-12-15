@@ -49,8 +49,7 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     App/app.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../../ports/stm32_hal/stm32_i2c.cpp
-    # TODO: enable after TIM is configured in CubeMX (HAL_TIM_MODULE_ENABLED)
-    # ${CMAKE_CURRENT_SOURCE_DIR}/../../ports/stm32_hal/stm32_one_shot_timer.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../ports/stm32_hal/stm32_one_shot_timer.cpp
 )
 
 # Add include paths

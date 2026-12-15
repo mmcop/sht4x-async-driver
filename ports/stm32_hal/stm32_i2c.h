@@ -8,6 +8,12 @@ class Stm32I2c : public periph::II2cBus {
 
     periph::I2cResults transfer(uint8_t addr, const periph::I2cTransfer& t, uint32_t timeOut) override;
     periph::I2cResults startTransfer(uint8_t addr, const periph::I2cTransfer& t) override;
+
+    // Cause of the last failed async transfer; call from HAL_I2C_ErrorCallback.
+    periph::I2cResults lastError() const;
+
 private:
+    periph::I2cResults map(HAL_StatusTypeDef status) const;
+
     I2C_HandleTypeDef& h_;
 };

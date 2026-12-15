@@ -4,11 +4,14 @@
 
 class Stm32OneShotTimer : public periph::IOneShotTimer {
 public:
-    Stm32OneShotTimer(TIM_HandleTypeDef* htim, uint32_t maxMs);
+    // ticksPerMs: timer counter ticks per millisecond (timer_clk / (PSC + 1) / 1000).
+    // maxMs: upper limit accepted by start(); must satisfy maxMs * ticksPerMs <= ARR max (0xFFFF for 16-bit timers).
+    Stm32OneShotTimer(TIM_HandleTypeDef* htim, uint32_t ticksPerMs, uint32_t maxMs);
     bool start(uint32_t ms) override;
     bool stop() override;
 
 private:
     TIM_HandleTypeDef* htim_;
+    uint32_t ticksPerMs_;
     uint32_t maxMs_;
 };

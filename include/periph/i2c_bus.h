@@ -3,7 +3,7 @@
 #include <cstddef>
 
 namespace periph {
-    enum class I2cResults {Ok, Busy, Error, Timeout};
+    enum class I2cResults {Ok, Busy, Error, Timeout, Nack, BusStuck};
 
     struct I2cTransfer {
         const uint8_t* txData;

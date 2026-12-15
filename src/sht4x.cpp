@@ -61,6 +61,15 @@ namespace sht4x {
             }
             return MEAS_HIGH_MS;
         }
+
+        ErrorCause toCause(I2cResults r) {
+            switch (r) {
+                case I2cResults::Nack:     return ErrorCause::I2C_NACK;
+                case I2cResults::Timeout:  return ErrorCause::I2C_TIMEOUT;
+                case I2cResults::BusStuck: return ErrorCause::I2C_BUS_STUCK;
+                default:                   return ErrorCause::I2C_ERROR;
+            }
+        }
     }
 
     Sht4x::Sht4x(II2cBus& i2c_bus, IOneShotTimer& asyncTimer, void (&delayFn)(uint32_t), uint8_t devAddr) : i2c_bus_(i2c_bus),
@@ -71,30 +80,34 @@ namespace sht4x {
         delayFn_(POWER_UP_MS);
 
         uint8_t cmd = toByte(sSht4x_Commands::SOFT_RESET);
-        if (i2c_bus_.transfer(devAddr_, I2cTransfer {&cmd, 1, nullptr, 0}, I2C_BLOCKING_TIMEOUT_MS) != I2cResults::Ok) {
-            state_ = State::ERROR;
+        I2cResults r = i2c_bus_.transfer(devAddr_, I2cTransfer {&cmd, 1, nullptr, 0}, I2C_BLOCKING_TIMEOUT_MS);
+        if (r != I2cResults::Ok) {
+            fail(toCause(r));
             return Status::COMMUNICATION_ERROR;
         }
         delayFn_(SOFT_RESET_MS);
 
         cmd = toByte(sSht4x_Commands::READ_SERIAL_NUMBER);
-        if (i2c_bus_.transfer(devAddr_, I2cTransfer {&cmd, 1, nullptr, 0}, I2C_BLOCKING_TIMEOUT_MS) != I2cResults::Ok) {
-            state_ = State::ERROR;
+        r = i2c_bus_.transfer(devAddr_, I2cTransfer {&cmd, 1, nullptr, 0}, I2C_BLOCKING_TIMEOUT_MS);
+        if (r != I2cResults::Ok) {
+            fail(toCause(r));
             return Status::COMMUNICATION_ERROR;
         }
         delayFn_(SERIAL_NUMBER_MS);
 
         uint8_t rx[6];
-        if (i2c_bus_.transfer(devAddr_, I2cTransfer {nullptr, 0, rx, 6}, I2C_BLOCKING_TIMEOUT_MS) != I2cResults::Ok) {
-            state_ = State::ERROR;
+        r = i2c_bus_.transfer(devAddr_, I2cTransfer {nullptr, 0, rx, 6}, I2C_BLOCKING_TIMEOUT_MS);
+        if (r != I2cResults::Ok) {
+            fail(toCause(r));
             return Status::COMMUNICATION_ERROR;
         }
         if (rx[2] != computeCrc(&rx[0], 2) || rx[5] != computeCrc(&rx[3], 2)) {
-            state_ = State::ERROR;
+            fail(ErrorCause::CRC_MISMATCH);
             return Status::CRC_ERROR;
         }
 
         serialNumber_ = (static_cast<uint32_t>(rx[0]) << 24) | (static_cast<uint32_t>(rx[1]) << 16) | (rx[3] << 8) | rx[4];
+        lastError_ = ErrorCause::NONE;
         state_ = State::IDLE;
         return Status::OK;
     }
@@ -115,6 +128,7 @@ namespace sht4x {
         if (state_ != State::READY) return Status::NOT_READY;
 
         if (rxBuf_[2] != computeCrc(&rxBuf_[0], 2) || rxBuf_[5] != computeCrc(&rxBuf_[3], 2)) {
+            lastError_ = ErrorCause::CRC_MISMATCH;
             state_ = State::IDLE;
             return Status::CRC_ERROR;
         }
@@ -138,16 +152,23 @@ namespace sht4x {
         active_cmd_ = command;
         state_ = State::WRITING;
 
-        switch (sendStartCommand(command)) {
+        I2cResults r = sendStartCommand(command);
+        switch (r) {
             case I2cResults::Ok:
+                lastError_ = ErrorCause::NONE;
                 return Status::OK;
             case I2cResults::Busy:
                 state_ = s;
                 return Status::BUSY;
             default:
-                state_ = State::ERROR;
+                fail(toCause(r));
                 return Status::COMMUNICATION_ERROR;
         }
+    }
+
+    void Sht4x::fail(ErrorCause cause) {
+        lastError_ = cause;
+        state_ = State::ERROR;
     }
 
     I2cResults Sht4x::sendStartCommand(sSht4x_Commands command) {
@@ -167,7 +188,7 @@ namespace sht4x {
                 if (asyncTimer_.start(waitTimeMs(active_cmd_))) {
                     state_ = State::WAITING;
                 } else {
-                    state_ = State::ERROR;
+                    fail(ErrorCause::TIMER);
                 }
                 break;
 
@@ -180,9 +201,9 @@ namespace sht4x {
         }
     }
 
-    void Sht4x::onI2cError() {
+    void Sht4x::onI2cError(I2cResults cause) {
         if (state_ == State::WRITING || state_ == State::READING) {
-            state_ = State::ERROR;
+            fail(toCause(cause));
         }
     }
 
@@ -195,8 +216,9 @@ namespace sht4x {
         }
 
         state_ = State::READING;
-        if (sendStartRead() != I2cResults::Ok) {
-            state_ = State::ERROR;
+        I2cResults r = sendStartRead();
+        if (r != I2cResults::Ok) {
+            fail(toCause(r));
         }
     }
 }

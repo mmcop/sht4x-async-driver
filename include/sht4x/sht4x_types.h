@@ -27,6 +27,16 @@ namespace sht4x {
         COMMUNICATION_ERROR
     };
 
+    enum class ErrorCause {
+        NONE,
+        I2C_NACK,
+        I2C_ERROR,
+        I2C_TIMEOUT,
+        I2C_BUS_STUCK,
+        TIMER,
+        CRC_MISMATCH
+    };
+
     struct Measurements {
         int16_t  Temperature;
         uint16_t Humidity;

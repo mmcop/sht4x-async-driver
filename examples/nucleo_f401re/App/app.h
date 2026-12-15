@@ -4,6 +4,11 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+#ifndef HAL_TIM_MODULE_ENABLED
+    typedef struct TIM_HandleTypeDef TIM_HandleTypeDef;
+#endif
+
     typedef struct {
         I2C_HandleTypeDef* shtI2cHandle;
         TIM_HandleTypeDef* oneShotTimerHandle;
