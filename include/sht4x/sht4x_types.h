@@ -18,23 +18,17 @@ namespace sht4x {
         POWER_20_mW_0_1_S  = toByte(sSht4x_Commands::ACTIVATE_HEATER_20_mW_0_1_SN)
     };
 
-    enum class Status {
+    enum class Status : uint8_t {
         OK,
         BUSY,
         NOT_READY,
         NOT_INITIALIZED,
-        CRC_ERROR,
-        COMMUNICATION_ERROR
-    };
-
-    enum class ErrorCause {
-        NONE,
         I2C_NACK,
-        I2C_ERROR,
         I2C_TIMEOUT,
         I2C_BUS_STUCK,
-        TIMER,
-        CRC_MISMATCH
+        I2C_ERROR,
+        TIMER_ERROR,
+        CRC_ERROR
     };
 
     struct Measurements {

@@ -2,7 +2,7 @@
 #include <periph/i2c_bus.h>
 #include "stm32f4xx_hal.h"
 
-class Stm32I2c : public periph::II2cBus {
+class Stm32I2c final : public periph::II2cBus {
     public:
     Stm32I2c(I2C_HandleTypeDef& h);
 

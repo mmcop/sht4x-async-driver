@@ -62,52 +62,54 @@ namespace sht4x {
             return MEAS_HIGH_MS;
         }
 
-        ErrorCause toCause(I2cResults r) {
+        Status toStatus(I2cResults r) {
             switch (r) {
-                case I2cResults::Nack:     return ErrorCause::I2C_NACK;
-                case I2cResults::Timeout:  return ErrorCause::I2C_TIMEOUT;
-                case I2cResults::BusStuck: return ErrorCause::I2C_BUS_STUCK;
-                default:                   return ErrorCause::I2C_ERROR;
+                case I2cResults::Ok:       return Status::OK;
+                case I2cResults::Busy:     return Status::BUSY;
+                case I2cResults::Nack:     return Status::I2C_NACK;
+                case I2cResults::Timeout:  return Status::I2C_TIMEOUT;
+                case I2cResults::BusStuck: return Status::I2C_BUS_STUCK;
+                default:                   return Status::I2C_ERROR;
             }
+        }
+
+        bool crcValid(const uint8_t (&rx)[6]) {
+            return rx[2] == computeCrc(&rx[0], 2) && rx[5] == computeCrc(&rx[3], 2);
         }
     }
 
-    Sht4x::Sht4x(II2cBus& i2c_bus, IOneShotTimer& asyncTimer, void (&delayFn)(uint32_t), uint8_t devAddr) : i2c_bus_(i2c_bus),
+    Sht4x::Sht4x(II2cBus& i2c_bus, IOneShotTimer& asyncTimer, DelayFn delayFn, uint8_t devAddr) : i2c_bus_(i2c_bus),
     asyncTimer_(asyncTimer), delayFn_(delayFn), devAddr_(devAddr) {}
 
     Status Sht4x::begin() {
+        if (isBusy()) return Status::BUSY;
         state_ = State::INITIALIZING;
+
+        auto abort = [this](Status cause) {
+            lastError_ = cause;
+            state_ = State::NOT_INITIALIZED;
+            return cause;
+        };
+         
         delayFn_(POWER_UP_MS);
 
         uint8_t cmd = toByte(sSht4x_Commands::SOFT_RESET);
         I2cResults r = i2c_bus_.transfer(devAddr_, I2cTransfer {&cmd, 1, nullptr, 0}, I2C_BLOCKING_TIMEOUT_MS);
-        if (r != I2cResults::Ok) {
-            fail(toCause(r));
-            return Status::COMMUNICATION_ERROR;
-        }
+        if (r != I2cResults::Ok) return abort(toStatus(r));
         delayFn_(SOFT_RESET_MS);
 
         cmd = toByte(sSht4x_Commands::READ_SERIAL_NUMBER);
         r = i2c_bus_.transfer(devAddr_, I2cTransfer {&cmd, 1, nullptr, 0}, I2C_BLOCKING_TIMEOUT_MS);
-        if (r != I2cResults::Ok) {
-            fail(toCause(r));
-            return Status::COMMUNICATION_ERROR;
-        }
+        if (r != I2cResults::Ok) return abort(toStatus(r));
         delayFn_(SERIAL_NUMBER_MS);
 
         uint8_t rx[6];
         r = i2c_bus_.transfer(devAddr_, I2cTransfer {nullptr, 0, rx, 6}, I2C_BLOCKING_TIMEOUT_MS);
-        if (r != I2cResults::Ok) {
-            fail(toCause(r));
-            return Status::COMMUNICATION_ERROR;
-        }
-        if (rx[2] != computeCrc(&rx[0], 2) || rx[5] != computeCrc(&rx[3], 2)) {
-            fail(ErrorCause::CRC_MISMATCH);
-            return Status::CRC_ERROR;
-        }
+        if (r != I2cResults::Ok) return abort(toStatus(r));
+        if (!crcValid(rx)) return abort(Status::CRC_ERROR);
 
         serialNumber_ = (static_cast<uint32_t>(rx[0]) << 24) | (static_cast<uint32_t>(rx[1]) << 16) | (rx[3] << 8) | rx[4];
-        lastError_ = ErrorCause::NONE;
+        lastError_ = Status::OK;
         state_ = State::IDLE;
         return Status::OK;
     }
@@ -127,11 +129,7 @@ namespace sht4x {
     Status Sht4x::readMeasurements(Measurements& out) {
         if (state_ != State::READY) return Status::NOT_READY;
 
-        if (rxBuf_[2] != computeCrc(&rxBuf_[0], 2) || rxBuf_[5] != computeCrc(&rxBuf_[3], 2)) {
-            lastError_ = ErrorCause::CRC_MISMATCH;
-            state_ = State::IDLE;
-            return Status::CRC_ERROR;
-        }
+        if (!crcValid(rxBuf_)) return fail(Status::CRC_ERROR);
 
         out.Temperature = convertTemperature(static_cast<uint16_t>((rxBuf_[0] << 8) | rxBuf_[1]));
         out.Humidity    = convertHumidity(static_cast<uint16_t>((rxBuf_[3] << 8) | rxBuf_[4]));
@@ -152,23 +150,21 @@ namespace sht4x {
         active_cmd_ = command;
         state_ = State::WRITING;
 
-        I2cResults r = sendStartCommand(command);
-        switch (r) {
-            case I2cResults::Ok:
-                lastError_ = ErrorCause::NONE;
-                return Status::OK;
-            case I2cResults::Busy:
-                state_ = s;
-                return Status::BUSY;
-            default:
-                fail(toCause(r));
-                return Status::COMMUNICATION_ERROR;
+        Status r = toStatus(sendStartCommand(command));
+        if (r == Status::OK) {
+            lastError_ = Status::OK;
+        } else if (r == Status::BUSY) {
+            state_ = s;
+        } else {
+            fail(r);
         }
+        return r;
     }
 
-    void Sht4x::fail(ErrorCause cause) {
+    Status Sht4x::fail(Status cause) {
         lastError_ = cause;
         state_ = State::ERROR;
+        return cause;
     }
 
     I2cResults Sht4x::sendStartCommand(sSht4x_Commands command) {
@@ -188,7 +184,7 @@ namespace sht4x {
                 if (asyncTimer_.start(waitTimeMs(active_cmd_))) {
                     state_ = State::WAITING;
                 } else {
-                    fail(ErrorCause::TIMER);
+                    fail(Status::TIMER_ERROR);
                 }
                 break;
 
@@ -203,7 +199,7 @@ namespace sht4x {
 
     void Sht4x::onI2cError(I2cResults cause) {
         if (state_ == State::WRITING || state_ == State::READING) {
-            fail(toCause(cause));
+            fail(toStatus(cause));
         }
     }
 
@@ -218,7 +214,7 @@ namespace sht4x {
         state_ = State::READING;
         I2cResults r = sendStartRead();
         if (r != I2cResults::Ok) {
-            fail(toCause(r));
+            fail(toStatus(r));
         }
     }
 }

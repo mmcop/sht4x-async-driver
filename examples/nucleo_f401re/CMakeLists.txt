@@ -50,6 +50,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     App/app.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../../ports/stm32_hal/stm32_i2c.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../../ports/stm32_hal/stm32_one_shot_timer.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../ports/stm32_hal/stm32_periodic_basic_timer.cpp
 )
 
 # Add include paths
