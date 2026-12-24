@@ -131,11 +131,11 @@ folder that was already configured, delete the build folder first: the compiler 
 STM32_Programmer_CLI -c port=SWD -w build/Debug/nucleo_f401re.elf -v -rst
 ```
 
-Alternative without SWD tools: copy a `.bin` to the NUCLEO USB drive.
+The `.elf` is enough for flashing and debugging. If a raw `.bin` is needed (e.g. to copy to the
+NUCLEO USB drive):
 
 ```bash
 arm-none-eabi-objcopy -O binary build/Debug/nucleo_f401re.elf build/Debug/nucleo_f401re.bin
-cp build/Debug/nucleo_f401re.bin /Volumes/NODE_F401RE/
 ```
 
 ### Serial output
@@ -147,54 +147,30 @@ ls /dev/tty.usbmodem*
 screen /dev/tty.usbmodemXXXX 115200    # exit: Ctrl-A, K
 ```
 
-### Debug (command line)
-
-Terminal 1, GDB server:
-
-```bash
-ST-LINK_gdbserver -p 61234 -d -s -cp "$(dirname "$(which STM32_Programmer_CLI)")"
-```
-
-`-p` port, `-d` SWD, `-s` verify after download, `-cp` STM32CubeProgrammer path (required).
-
-Terminal 2, GDB:
-
-```bash
-arm-none-eabi-gdb build/Debug/nucleo_f401re.elf \
-    -ex "target remote localhost:61234" \
-    -ex "load" \
-    -ex "monitor reset" \
-    -ex "break main" \
-    -ex "continue"
-```
-
-| GDB command | Action |
-|-------------|--------|
-| `c` / `n` / `s` / `finish` | continue / next line / step into / step out |
-| `b sht4x.cpp:42`, `info b`, `d 1` | set / list / delete breakpoints |
-| `p var`, `p/x var`, `display var` | print / print hex / print on every step |
-| `bt` | call stack |
-| `x/8xw 0x40005400` | read 8 words from an address (peripheral registers) |
-| `load`, `monitor reset` | reflash after a rebuild, reset the MCU |
-
 ### Debug (CLion)
 
+Requires CLion 2026.2 or newer, where debug servers are configured as debug profiles.
+
 1. Open `examples/nucleo_f401re` (not the repository root) and enable the `Debug` preset.
-2. Run → Edit Configurations → **Embedded GDB Server**:
+2. Settings → Build, Execution, Deployment → Debugger → **Debug Profiles**: add an **ST-LINK** profile.
+   It uses `ST-LINK_gdbserver` and STM32CubeProgrammer from STM32CubeCLT.
+3. Select on the main toolbar:
 
-   | Field | Value |
-   |-------|-------|
-   | Target / Executable | `nucleo_f401re` |
-   | Debugger | `<CubeCLT>/GNU-tools-for-STM32/bin/arm-none-eabi-gdb` |
-   | 'target remote' args | `tcp:localhost:61234` |
-   | GDB Server | `<CubeCLT>/STLink-gdb-server/bin/ST-LINK_gdbserver` |
-   | GDB Server args | `-p 61234 -d -s -k -m 0 -cp <CubeCLT>/STM32CubeProgrammer/bin` |
-   | Download executable | Always |
-   | Reset command | `monitor reset`, after download |
+   | Selector | Value |
+   |----------|-------|
+   | CMake profile | `Debug` |
+   | Run configuration | `nucleo_f401re` |
+   | Debug profile | `ST-LINK` |
 
-   `<CubeCLT>` is the install folder, e.g. `/opt/ST/STM32CubeCLT_1.22.0`.
-3. While debugging, load the SVD file in the **Peripherals** tab to see registers by name:
-   `<CubeCLT>/STMicroelectronics_CMSIS_SVD/STM32F401.svd`
+4. Set a breakpoint and click **Debug**: CLion builds, flashes and stops at the breakpoint.
+   **Run** builds and flashes without debugging.
+
+CLion remembers the debug profile per CMake profile, so select `ST-LINK` again after switching to
+`Release`. `Release` has no debug info (`-g0`); use `Debug` for breakpoints.
+
+To see registers by name, load the SVD file in the **Peripherals** tab while debugging:
+`<CubeCLT>/STMicroelectronics_CMSIS_SVD/STM32F401.svd`, where `<CubeCLT>` is the install folder,
+e.g. `/opt/ST/STM32CubeCLT_1.22.0`.
 
 CLion and the command line read the same preset and toolchain file, so both produce the same binary.
 

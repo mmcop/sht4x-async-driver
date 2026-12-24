@@ -1,4 +1,5 @@
 #include "app.h"
+#include <cstdio>
 #include <sht4x/sht4x.h>
 #include "stm32_i2c.h"
 #include "stm32_one_shot_timer.h"
@@ -17,6 +18,19 @@ namespace {
 
     void delayFn(uint32_t ms) {
         HAL_Delay(ms);
+    }
+
+
+    void swoPrint(const char* s) {
+        while (*s) ITM_SendChar(*s++);
+    }
+
+    // Re-initializes the I2C peripheral if the last failure was a stuck bus.
+    bool recoverBusIfStuck(const sht4x::Sht4x& sensor) {
+        if (sensor.lastError() != sht4x::Status::I2C_BUS_STUCK) return false;
+        HAL_I2C_DeInit(g_sht_i2c_h);
+        HAL_I2C_Init(g_sht_i2c_h);
+        return true;
     }
 }
 
@@ -48,13 +62,10 @@ void app_main(AppPeripheral_TypeDef appPeripherals) {
 
             if (!sensorReady) {
                 sensorReady = (sensor.begin() == sht4x::Status::OK);
+                recoverBusIfStuck(sensor);
             } else if (sensor.hasError()) {
                 errorCount++;
-                bool busStuck = (sensor.lastError() == sht4x::Status::I2C_BUS_STUCK);
-                if (busStuck) {
-                    HAL_I2C_DeInit(g_sht_i2c_h);
-                    HAL_I2C_Init(g_sht_i2c_h);
-                }
+                bool busStuck = recoverBusIfStuck(sensor);
 
                 if (errorCount >= 5) {
                     errorCount = 0;
@@ -73,6 +84,10 @@ void app_main(AppPeripheral_TypeDef appPeripherals) {
         if (sensor.isReady() && sensor.readMeasurements(m) == sht4x::Status::OK) {
             g_latest = m;
             errorCount = 0;
+
+            char buf[48];
+            snprintf(buf, sizeof(buf), "T=%d RH=%u (x0.01)\r\n", m.Temperature, m.Humidity);
+            swoPrint(buf);
         }
     }
 }
