@@ -1,5 +1,6 @@
 #include "app.h"
 #include <cstdio>
+#include <cstdlib>
 #include <sht4x/sht4x.h>
 #include "stm32_i2c.h"
 #include "stm32_one_shot_timer.h"
@@ -9,20 +10,22 @@ namespace {
     I2C_HandleTypeDef* g_sht_i2c_h = nullptr;
     TIM_HandleTypeDef* g_sht_tim_h = nullptr;
     TIM_HandleTypeDef* g_periodic_tim_h = nullptr;
+    UART_HandleTypeDef* g_uart_h = nullptr;
 
     Stm32I2c* g_i2c_bus = nullptr;
     sht4x::Sht4x* g_sht4x = nullptr;
 
     volatile bool g_tick = false;
-    sht4x::Measurements g_latest = {};
+    char measurementUartBuffer[48];
+
+    constexpr uint32_t MIN_PERIOD_MS = 100;
+    uint8_t ch;
+    char lineBuf[16];
+    volatile uint8_t lineLen = 0;
+    volatile bool lineReady = false;
 
     void delayFn(uint32_t ms) {
         HAL_Delay(ms);
-    }
-
-
-    void swoPrint(const char* s) {
-        while (*s) ITM_SendChar(*s++);
     }
 
     // Re-initializes the I2C peripheral if the last failure was a stuck bus.
@@ -46,6 +49,8 @@ void app_main(AppPeripheral_TypeDef appPeripherals) {
     g_sht_i2c_h = appPeripherals.shtI2cHandle;
     g_sht_tim_h = appPeripherals.oneShotTimerHandle;
     g_periodic_tim_h = appPeripherals.periodicTimerHandle;
+    g_uart_h = appPeripherals.uartHandle;
+
     g_i2c_bus = &i2c_bus;
     g_sht4x = &sensor;
 
@@ -55,6 +60,7 @@ void app_main(AppPeripheral_TypeDef appPeripherals) {
     if (!periodicTimer.start(1000)) {
         Error_Handler();
     }
+    HAL_UART_Receive_IT(g_uart_h, &ch,1);
 
     while (1) {
         if (g_tick) {
@@ -80,14 +86,25 @@ void app_main(AppPeripheral_TypeDef appPeripherals) {
             }
         }
 
-        sht4x::Measurements m;
+        sht4x::Measurements m{};
         if (sensor.isReady() && sensor.readMeasurements(m) == sht4x::Status::OK) {
-            g_latest = m;
             errorCount = 0;
 
-            char buf[48];
-            snprintf(buf, sizeof(buf), "T=%d RH=%u (x0.01)\r\n", m.Temperature, m.Humidity);
-            swoPrint(buf);
+            int len = snprintf(measurementUartBuffer, sizeof(measurementUartBuffer), "T=%d RH=%u (x0.01)\r\n", m.Temperature,
+                     m.Humidity);
+            if (len > 0 && len < sizeof(measurementUartBuffer)) {
+                HAL_UART_Transmit_IT(g_uart_h, reinterpret_cast<const uint8_t *>(measurementUartBuffer),
+                                 len);
+            }
+
+        }
+
+        if (lineReady) {
+            lineBuf[lineLen] = '\0';
+            uint32_t ms = strtoul(lineBuf, nullptr, 10);
+            if (ms >= MIN_PERIOD_MS) periodicTimer.update(ms);
+            lineLen = 0;
+            lineReady = false;
         }
     }
 }
@@ -117,6 +134,24 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim) {
     }
     else if (htim == g_periodic_tim_h) {
         g_tick = true;
+    }
+}
+
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
+    if (huart != g_uart_h) return;
+
+    if (ch == '\n' || ch == '\r') {
+        lineReady = true;
+    } else if (!lineReady && lineLen < sizeof(lineBuf) - 1) {
+        lineBuf[lineLen] = static_cast<char>(ch);
+        lineLen = lineLen + 1;
+    }
+    HAL_UART_Receive_IT(huart, &ch, 1);
+}
+
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart) {
+    if (huart == g_uart_h) {
+        HAL_UART_Receive_IT(huart, &ch, 1);
     }
 }
 }

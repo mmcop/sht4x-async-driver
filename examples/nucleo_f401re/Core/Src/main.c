@@ -97,7 +97,8 @@ int main(void)
   AppPeripheral_TypeDef peripherals = {
     .shtI2cHandle = &hi2c1,
     .oneShotTimerHandle = &htim10,
-    .periodicTimerHandle = &htim3
+    .periodicTimerHandle = &htim3,
+    .uartHandle = &huart2
   };
   app_main(peripherals);
   /* USER CODE END 2 */

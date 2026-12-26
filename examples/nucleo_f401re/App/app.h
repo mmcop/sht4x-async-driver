@@ -13,6 +13,7 @@ extern "C" {
         I2C_HandleTypeDef* shtI2cHandle;
         TIM_HandleTypeDef* oneShotTimerHandle;
         TIM_HandleTypeDef* periodicTimerHandle;
+        UART_HandleTypeDef* uartHandle;
     }AppPeripheral_TypeDef;
     
     void app_main(AppPeripheral_TypeDef app_periph_type_def);
