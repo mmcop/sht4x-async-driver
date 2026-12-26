@@ -1,19 +1,20 @@
 # sht4x-async-driver
 
-Asynchronous C++17 driver for the Sensirion SHT4x temperature and humidity sensors (SHT40, SHT41, SHT43, SHT45).
+Non-blocking, interrupt-driven C++17 driver for the Sensirion SHT4x temperature and humidity sensors (SHT40, SHT41,
+SHT43, SHT45).
 
-Commands return immediately. The I2C transfers and the conversion wait run from interrupts, so the main loop keeps
-running while the sensor measures (up to 8.3 ms) or heats (up to 1.1 s).
+The full measurement sequence is handled asynchronously using I2C and timer interrupts. The CPU stays free during the
+conversion (up to 8.3 ms) and heater (up to 1.1 s) times.
 
-The driver needs an I2C bus and a one-shot timer, both behind small interfaces, and does not depend on a vendor HAL.
-An STM32 HAL port and a NUCLEO-F401RE example are included.
+The driver is hardware-agnostic: it accesses the I2C bus and the one-shot timer through abstract interfaces. An STM32
+HAL port and a NUCLEO-F401RE example are included.
 
 Commands, timings, CRC and conversion formulas follow the [SHT4x datasheet][datasheet].
 
 ## How it works
 
 The SHT4x does not stretch the clock. The host sends a command, waits for the conversion, then reads 6 bytes.
-The driver runs this sequence from interrupts:
+The sequence is interrupt-driven:
 
 ```
 startMeasurement()      I2C TX done         timer expired        I2C RX done
