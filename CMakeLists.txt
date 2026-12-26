@@ -20,11 +20,3 @@ target_compile_features(sht4x PUBLIC cxx_std_17)
 target_compile_options(sht4x PRIVATE
         -Wall -Wextra -Wpedantic
 )
-
-# Host unit tests, only when this repo is opened directly
-if(PROJECT_IS_TOP_LEVEL)
-    option(SHT4X_BUILD_TESTS "Build host unit tests" OFF)
-    if(SHT4X_BUILD_TESTS)
-        add_subdirectory(tests)
-    endif()
-endif()

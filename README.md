@@ -1,194 +1,175 @@
 # sht4x-async-driver
 
-Non-blocking C++17 driver for the Sensirion SHT4x humidity/temperature sensor.
+Asynchronous C++17 driver for the Sensirion SHT4x temperature and humidity sensors (SHT40, SHT41, SHT43, SHT45).
 
-> Work in progress.
+Commands return immediately. The I2C transfers and the conversion wait run from interrupts, so the main loop keeps
+running while the sensor measures (up to 8.3 ms) or heats (up to 1.1 s).
 
----
+The driver needs an I2C bus and a one-shot timer, both behind small interfaces, and does not depend on a vendor HAL.
+An STM32 HAL port and a NUCLEO-F401RE example are included.
+
+Commands, timings, CRC and conversion formulas follow the [SHT4x datasheet][datasheet].
+
+## How it works
+
+The SHT4x does not stretch the clock. The host sends a command, waits for the conversion, then reads 6 bytes.
+The driver runs this sequence from interrupts:
+
+```
+startMeasurement()      I2C TX done         timer expired        I2C RX done
+IDLE ──────────► WRITING ──────────► WAITING ──────────► READING ──────────► READY
+```
+
+`readMeasurements()` checks the CRC, converts the values and returns the driver to `IDLE`.
+A soft reset has no response, so it goes from `WAITING` straight to `IDLE`.
+
+`begin()` is the only blocking call. It resets the sensor and reads its serial number.
+
+## Usage
+
+Add the library to a CMake project:
+
+```cmake
+add_subdirectory(sht4x-async-driver)
+target_link_libraries(app PRIVATE sht4x::sht4x)
+```
+
+Create the driver with a bus, a timer and a millisecond delay function (used only by `begin()`):
+
+```cpp
+#include <sht4x/sht4x.h>
+
+sht4x::Sht4x sensor(bus, timer, delayMs);   // default address 0x44
+
+if (sensor.begin() != sht4x::Status::OK) {
+    // see sensor.lastError()
+}
+sensor.startMeasurement();                  // returns immediately
+```
+
+Forward the interrupt events to the driver:
+
+| Event | Call |
+|-------|------|
+| I2C transmit or receive complete | `sensor.onI2cComplete()` |
+| I2C error | `sensor.onI2cError(cause)` |
+| One-shot timer expired | `sensor.onTimerExpired()` |
+
+Poll for the result in the main loop:
+
+```cpp
+sht4x::Measurements m{};
+if (sensor.isReady() && sensor.readMeasurements(m) == sht4x::Status::OK) {
+    // m.Temperature: 0.01 °C   (2345 = 23.45 °C)
+    // m.Humidity:    0.01 %RH  (4567 = 45.67 %RH)
+}
+```
+
+### API
+
+| Function | Description |
+|----------|-------------|
+| `begin()` | Soft reset and serial number read. Blocking. |
+| `startMeasurement(precision)` | `HIGH` (default), `MEDIUM` or `LOW`; waits 10, 5 or 2 ms. |
+| `startHeater(mode)` | 20, 110 or 200 mW for 0.1 or 1 s. Ends with a high precision measurement. |
+| `softReset()` | Resets the sensor. |
+| `readMeasurements(out)` | Returns the result, or `NOT_READY`. |
+| `isBusy()`, `isReady()` | Current state. |
+| `hasError()`, `lastError()` | Last failure. Cleared when the next command starts. |
+| `serialNumber()` | Serial number read by `begin()`. |
+
+The heater is rated for a maximum duty cycle of 10 %. The driver does not enforce this.
+
+### Error handling
+
+| Status | Meaning |
+|--------|---------|
+| `BUSY` | A command is in progress, or the bus is in use |
+| `NOT_READY` | No measurement to read |
+| `NOT_INITIALIZED` | `begin()` has not succeeded |
+| `I2C_NACK` | No acknowledge from the sensor |
+| `I2C_TIMEOUT` | Transfer timed out |
+| `I2C_BUS_STUCK` | The bus never became free |
+| `I2C_ERROR` | Any other bus error |
+| `TIMER_ERROR` | The one-shot timer could not be started |
+| `CRC_ERROR` | Checksum mismatch |
+
+The driver reports errors but does not retry. After a failure it accepts a new command, so the recovery policy
+stays in the application. The example shows one.
+
+## Porting
+
+Implement these interfaces for the target platform:
+
+| Interface | Role |
+|-----------|------|
+| `periph::II2cBus` | `transfer()` blocking, `startTransfer()` interrupt-driven. Addresses are 7-bit. |
+| `periph::IOneShotTimer` | `start(ms)` fires once. Must support up to 1100 ms if the 1 s heater modes are used. |
+| `periph::IPeriodicTimer` | Optional. Used by the example to schedule measurements, not by the driver. |
+
+`ports/stm32_hal/` implements all three on top of the STM32 HAL. It includes `stm32f4xx_hal.h`; change the include
+for other families. In CubeMX, enable the I2C event, I2C error and timer interrupts, and set *auto-reload preload*:
+
+- one-shot timer: **disabled**, the new period must apply immediately
+- periodic timer: **enabled**, `update()` takes effect at the next period
+
+## Example: NUCLEO-F401RE
+
+Measures once per second and prints the result over the ST-LINK virtual COM port (115200 8N1):
+
+```
+T=2345 RH=4567 (x0.01)
+```
+
+Send a number followed by Enter to change the period, from 100 to 6553 ms.
+
+| Sensor | Board |
+|--------|-------|
+| VDD | 3V3 |
+| GND | GND |
+| SCL | PB8 (D15) |
+| SDA | PB9 (D14) |
+
+The internal pull-ups are off. Use a breakout board with pull-ups or add external ones.
+
+| Peripheral | Use |
+|------------|-----|
+| I2C1, 400 kHz | Sensor |
+| TIM10 | One-shot conversion delay |
+| TIM3 | Periodic measurement tick |
+| USART2 | Output and period input |
+
+On an error the example retries the measurement. The third error triggers a soft reset and the fifth calls `begin()`
+again. If the bus is stuck, the I2C peripheral is re-initialized and a soft reset is sent.
+
+### Build
+
+Requires CMake 3.22 or newer, Ninja and `arm-none-eabi-gcc`.
+
+```bash
+cd examples/nucleo_f401re
+cmake --preset Debug
+cmake --build --preset Debug
+```
 
 ## Repository layout
 
 ```
 include/sht4x/     driver API
-include/periph/    bus/timer interfaces the driver depends on
-src/               driver implementation (no HAL dependency)
-ports/stm32_hal/   STM32 HAL implementations of the interfaces
-examples/          board examples (STM32CubeMX projects)
+include/periph/    bus and timer interfaces
+src/               driver implementation
+ports/stm32_hal/   STM32 HAL port
+examples/          board examples
 ```
 
----
+## Limitations
 
-## Building the example (NUCLEO-F401RE)
+- Bus recovery is limited: the example re-initializes the I2C peripheral but does not generate clock pulses to free
+  a bus whose SDA line is held low.
+- If the bus is held busy, starting a transfer can block for about 25 ms inside the STM32 HAL.
 
-### Requirements
+## References
 
-[STM32CubeCLT](https://www.st.com/en/development-tools/stm32cubeclt.html) provides everything below,
-but each tool can also be installed separately (e.g. the
-[Arm GNU Toolchain](https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads) for the compiler).
+- [SHT4x datasheet][datasheet], Sensirion
 
-| Tool | Used for |
-|------|----------|
-| CMake ≥ 3.22, Ninja | configure / build |
-| arm-none-eabi-gcc | compiler, linker |
-| STM32_Programmer_CLI | flashing |
-| ST-LINK_gdbserver, arm-none-eabi-gdb | debugging |
-
-CMake and Ninja are ordinary host tools; there is no ARM-specific version. Cross-compiling for ARM
-is set up entirely by the toolchain file.
-
-```bash
-which arm-none-eabi-gcc cmake ninja STM32_Programmer_CLI ST-LINK_gdbserver
-```
-
-### How the build is put together
-
-```
-CMakePresets.json            generator (Ninja), build folder, toolchain file, build type
-cmake/gcc-arm-none-eabi.cmake  which compiler (arm-none-eabi-*), CPU flags, linker script
-CMakeLists.txt               entry point: the nucleo_f401re executable
-├─ cmake/stm32cubemx/        CubeMX: HAL sources, include paths, defines (regenerated by CubeMX)
-├─ ../..  (repo root)        sht4x library, added with add_subdirectory, no HAL dependency
-└─ App/, ports/stm32_hal/    compiled into the executable, where HAL headers are available
-```
-
-- The library is built from source with the same toolchain and CPU flags as the example, so no
-  prebuilt `.a` has to match the target.
-- `ports/` is not part of the library because it calls the HAL. Only the project that has the HAL
-  compiles it.
-- `target_link_libraries(... sht4x::sht4x stm32cubemx)` links the library and also passes on its
-  `PUBLIC` settings (include paths, C++17), so the example does not repeat them.
-- Put your own changes in `examples/nucleo_f401re/CMakeLists.txt`. CubeMX overwrites
-  `cmake/stm32cubemx/CMakeLists.txt` on every code generation.
-
-Where new code goes:
-
-| Code | Location |
-|------|----------|
-| platform-independent driver logic | `src/`, `include/sht4x/` (library) |
-| code that calls the HAL / depends on the board | `ports/<platform>/`, added in the example |
-| example application | `examples/<board>/App/` |
-
-### Build
-
-The compiler is selected by `cmake/gcc-arm-none-eabi.cmake` (referenced from `CMakePresets.json`).
-It gives only the name `arm-none-eabi-g++`, which CMake looks up on `PATH`; the resolved path is
-stored in `build/Debug/CMakeCache.txt`.
-
-Presets are read from the current directory, so run the commands inside the example folder:
-
-```bash
-cd examples/nucleo_f401re
-cmake --preset Debug            # configure: generates build/Debug/build.ninja, compiles nothing
-cmake --build --preset Debug    # build: Ninja compiles and links -> build/Debug/nucleo_f401re.elf
-arm-none-eabi-size build/Debug/nucleo_f401re.elf
-```
-
-Use `Release` instead of `Debug` for an optimized (`-Os`) build. Clean build:
-
-```bash
-rm -rf build/Debug && cmake --preset Debug && cmake --build --preset Debug
-```
-
-| What changed | What to run |
-|--------------|-------------|
-| source or header files | build |
-| `CMakeLists.txt`, CubeMX code generation | build (CMake re-configures by itself) |
-| toolchain, compiler path, preset settings | delete `build/Debug`, then configure and build |
-
-### Using a toolchain that is not on `PATH`
-
-Create `examples/nucleo_f401re/CMakeUserPresets.json`. It is git-ignored, so each machine can keep
-its own path there. CMake and CLion both read it together with `CMakePresets.json`:
-
-```json
-{
-  "version": 3,
-  "configurePresets": [
-    {
-      "name": "Debug-local",
-      "inherits": "Debug",
-      "environment": {
-        "PATH": "C:/Program Files (x86)/Arm GNU Toolchain arm-none-eabi/14.2 rel1/bin;$penv{PATH}"
-      }
-    }
-  ],
-  "buildPresets": [
-    { "name": "Debug-local", "configurePreset": "Debug-local" }
-  ]
-}
-```
-
-```bash
-cmake --preset Debug-local && cmake --build --preset Debug-local
-```
-
-Use `:` instead of `;` as the `PATH` separator on Linux/macOS. If you change the compiler for a
-folder that was already configured, delete the build folder first: the compiler path is cached.
-
-### Flash
-
-```bash
-STM32_Programmer_CLI -c port=SWD -w build/Debug/nucleo_f401re.elf -v -rst
-```
-
-The `.elf` is enough for flashing and debugging. If a raw `.bin` is needed (e.g. to copy to the
-NUCLEO USB drive):
-
-```bash
-arm-none-eabi-objcopy -O binary build/Debug/nucleo_f401re.elf build/Debug/nucleo_f401re.bin
-```
-
-### Serial output
-
-The ST-LINK virtual COM port is connected to USART2 (115200 8N1).
-
-```bash
-ls /dev/tty.usbmodem*
-screen /dev/tty.usbmodemXXXX 115200    # exit: Ctrl-A, K
-```
-
-### Debug (CLion)
-
-Requires CLion 2026.2 or newer, where debug servers are configured as debug profiles.
-
-1. Open `examples/nucleo_f401re` (not the repository root) and enable the `Debug` preset.
-2. Settings → Build, Execution, Deployment → Debugger → **Debug Profiles**: add an **ST-LINK** profile.
-   It uses `ST-LINK_gdbserver` and STM32CubeProgrammer from STM32CubeCLT.
-3. Select on the main toolbar:
-
-   | Selector | Value |
-   |----------|-------|
-   | CMake profile | `Debug` |
-   | Run configuration | `nucleo_f401re` |
-   | Debug profile | `ST-LINK` |
-
-4. Set a breakpoint and click **Debug**: CLion builds, flashes and stops at the breakpoint.
-   **Run** builds and flashes without debugging.
-
-CLion remembers the debug profile per CMake profile, so select `ST-LINK` again after switching to
-`Release`. `Release` has no debug info (`-g0`); use `Debug` for breakpoints.
-
-To see registers by name, load the SVD file in the **Peripherals** tab while debugging:
-`<CubeCLT>/STMicroelectronics_CMSIS_SVD/STM32F401.svd`, where `<CubeCLT>` is the install folder,
-e.g. `/opt/ST/STM32CubeCLT_1.22.0`.
-
-CLion and the command line read the same preset and toolchain file, so both produce the same binary.
-
-### Troubleshooting
-
-- **`HAL_xxx was not declared`**: the peripheral is not enabled in CubeMX. `HAL_xxx_MODULE_ENABLED`
-  is commented out in `stm32f4xx_hal_conf.h`, and with "copy only necessary files" the HAL source
-  is not in `Drivers/`. Enable the peripheral and regenerate.
-- **CMake cache error about a different CMake version**: CLion and the terminal use different
-  `cmake` binaries on the same `build/` folder. Delete `build/`, or point CLion to the CubeCLT CMake.
-- **ST-LINK not found**: check the USB cable (not charge-only) and that no other tool
-  (STM32CubeProgrammer GUI, another debug session) holds the ST-LINK.
-
-### Library only (host)
-
-The driver has no HAL dependency and can be built with the host compiler:
-
-```bash
-cmake -S . -B build/host
-cmake --build build/host
-```
+[datasheet]: https://sensirion.com/resource/datasheet/sht4x

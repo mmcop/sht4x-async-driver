@@ -147,15 +147,16 @@ namespace sht4x {
         if (s == State::NOT_INITIALIZED) return Status::NOT_INITIALIZED;
         if (s != State::IDLE && s != State::READY && s != State::ERROR) return Status::BUSY;
 
+        const Status previousError = lastError_;
         active_cmd_ = command;
+        lastError_ = Status::OK;
         state_ = State::WRITING;
 
         Status r = toStatus(sendStartCommand(command));
-        if (r == Status::OK) {
-            lastError_ = Status::OK;
-        } else if (r == Status::BUSY) {
+        if (r == Status::BUSY) {
+            lastError_ = previousError;
             state_ = s;
-        } else {
+        } else if (r != Status::OK) {
             fail(r);
         }
         return r;

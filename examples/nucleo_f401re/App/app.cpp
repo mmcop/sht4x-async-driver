@@ -92,7 +92,7 @@ void app_main(AppPeripheral_TypeDef appPeripherals) {
 
             int len = snprintf(measurementUartBuffer, sizeof(measurementUartBuffer), "T=%d RH=%u (x0.01)\r\n", m.Temperature,
                      m.Humidity);
-            if (len > 0 && len < sizeof(measurementUartBuffer)) {
+            if (len > 0 && static_cast<size_t>(len) < sizeof(measurementUartBuffer)) {
                 HAL_UART_Transmit_IT(g_uart_h, reinterpret_cast<const uint8_t *>(measurementUartBuffer),
                                  len);
             }
